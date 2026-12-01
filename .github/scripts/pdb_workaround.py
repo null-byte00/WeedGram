@@ -15,11 +15,15 @@ def patch_options(path):
     text = path.read_text(encoding="utf-8")
     needle = "/MP     # Enable multi process build."
     if needle not in text:
+        if "/FS" in text:
+            return
         raise SystemExit(f"{path}: /MP line not found")
-    if "/FS" in text:
-        return
     nl = newline_of(text)
-    text = text.replace(needle, needle + nl + "        /FS", 1)
+    text = text.replace(
+        needle,
+        "/FS     # One compiler process. /MP blows the 16 GB runner heap.",
+        1,
+    )
     path.write_bytes(text.encode("utf-8"))
 
 
