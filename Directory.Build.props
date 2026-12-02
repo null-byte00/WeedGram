@@ -2,7 +2,8 @@
   <PropertyGroup>
     <UseMultiToolTask>false</UseMultiToolTask>
     <MultiProcessorCompilation>true</MultiProcessorCompilation>
-    <CL_MPCount>1</CL_MPCount>
+    <CL_MPCount>4</CL_MPCount>
     <PreferredToolArchitecture>x64</PreferredToolArchitecture>
+    <PrecompiledHeader>NotUsing</PrecompiledHeader>
   </PropertyGroup>
 </Project>
