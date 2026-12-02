@@ -3,5 +3,6 @@
     <UseMultiToolTask>false</UseMultiToolTask>
     <MultiProcessorCompilation>true</MultiProcessorCompilation>
     <CL_MPCount>1</CL_MPCount>
+    <PreferredToolArchitecture>x64</PreferredToolArchitecture>
   </PropertyGroup>
 </Project>
