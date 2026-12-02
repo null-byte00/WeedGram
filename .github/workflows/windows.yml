@@ -18,6 +18,8 @@ jobs:
     env:
       TEMP: D:\tmp
       TMP: D:\tmp
+    outputs:
+      cache-key: ${{ steps.objs.outputs.cache-primary-key }}
     steps:
       - name: Temp on D and toolset check
         shell: pwsh
@@ -26,7 +28,6 @@ jobs:
           git config --global core.longpaths true
           $vcvars = "C:\Program Files\Microsoft Visual Studio\18\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
           if (-not (Test-Path $vcvars)) { throw "vcvars64.bat not found: $vcvars" }
-          Get-PSDrive -PSProvider FileSystem | Format-Table Name, @{N='FreeGB';E={[math]::Round($_.Free/1GB,1)}}
 
       - uses: actions/checkout@v4
         with:
@@ -45,6 +46,21 @@ jobs:
           restore-keys: |
             ayu-libs-v2-
 
+      - name: Restore object cache
+        id: objs
+        uses: actions/cache/restore@v4
+        with:
+          path: src/out
+          key: weedgram-objs-v1-${{ github.sha }}
+
+      - name: Stamp objects newer than sources
+        if: steps.objs.outputs.cache-hit == 'true'
+        shell: pwsh
+        run: |
+          if (Test-Path src/out) {
+            Get-ChildItem src/out -Recurse -File | ForEach-Object { $_.LastWriteTime = (Get-Date) }
+          }
+
       - name: PDB workaround
         shell: pwsh
         run: python src/.github/scripts/pdb_workaround.py
@@ -60,7 +76,6 @@ jobs:
           $vs = (& "$installer\vswhere.exe" -latest -products * -property installationPath | Select-Object -First 1)
           if (-not $vs) { throw "Visual Studio install path not found" }
           $vs = $vs.Trim()
-          Write-Host "VS path: $vs"
           $proc = Start-Process -FilePath "$installer\setup.exe" -Wait -PassThru -ArgumentList @(
             "modify",
             "--installPath", "`"$vs`"",
@@ -68,20 +83,9 @@ jobs:
             "--add", "Microsoft.VisualStudio.Component.VC.14.44.17.14.MFC",
             "--quiet", "--norestart", "--noUpdateInstaller"
           )
-          Write-Host "VS installer exit $($proc.ExitCode)"
-          Get-ChildItem "$env:TEMP\dd_*.log" -ErrorAction SilentlyContinue |
-            Sort-Object LastWriteTime -Descending |
-            Select-Object -First 1 |
-            ForEach-Object {
-              Write-Host "---- $($_.FullName) ----"
-              Get-Content $_.FullName -Tail 60
-            }
           if ($proc.ExitCode -ne 0 -and $proc.ExitCode -ne 3010) {
             throw "VS installer exit $($proc.ExitCode)"
           }
-          $atl = Get-ChildItem "$vs\VC\Tools\MSVC\14.44*\atlmfc\include\atlbase.h" -ErrorAction SilentlyContinue
-          if (-not $atl) { throw "v143 atlbase.h still missing" }
-          Write-Host "ATL header: $($atl.FullName)"
 
       - name: Prepare libraries
         shell: cmd
@@ -89,7 +93,6 @@ jobs:
         run: |
           call "C:\Program Files\Microsoft Visual Studio\18\Enterprise\VC\Auxiliary\Build\vcvars64.bat" -vcvars_ver=14.44
           if errorlevel 1 exit /b 1
-          python --version
           call Telegram\build\prepare\win.bat silent
           if errorlevel 1 exit /b 1
 
@@ -102,6 +105,131 @@ jobs:
             Libraries
             ThirdParty
           key: ${{ steps.libs.outputs.cache-primary-key }}
+
+      - name: Configure
+        shell: cmd
+        working-directory: src
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\18\Enterprise\VC\Auxiliary\Build\vcvars64.bat" -vcvars_ver=14.44
+          if errorlevel 1 exit /b 1
+          call Telegram\configure.bat x64 -D TDESKTOP_API_ID=2040 -D TDESKTOP_API_HASH=b18441a1ff607e10a989891a5462e627
+          if errorlevel 1 exit /b 1
+
+      - name: Build Release
+        id: compile
+        continue-on-error: true
+        shell: cmd
+        working-directory: src
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\18\Enterprise\VC\Auxiliary\Build\vcvars64.bat" -vcvars_ver=14.44
+          if errorlevel 1 exit /b 1
+          set MSBUILDDISABLENODEREUSE=1
+          set PreferredToolArchitecture=x64
+          cmake --build out --config Release --target Telegram --parallel 1 -- /nr:false /m:1 /p:UseMultiToolTask=false /p:MultiProcessorCompilation=false /p:CL_MPCount=1 /p:BuildInParallel=false /p:PreferredToolArchitecture=x64
+          if errorlevel 1 exit /b 1
+          dir out\Release\WeedGram.exe
+
+      - name: Save object cache
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: src/out
+          key: weedgram-objs-v1-${{ github.sha }}
+
+      - name: Upload exe
+        if: steps.compile.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: WeedGram-windows-x64
+          path: src/out/Release/WeedGram.exe
+          if-no-files-found: error
+
+      - name: Fail if compile failed
+        if: steps.compile.outcome != 'success'
+        shell: pwsh
+        run: throw "client compile failed; object cache saved for retry job"
+
+  retry:
+    name: Windows x64 retry
+    needs: build
+    if: failure()
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 360
+    env:
+      TEMP: D:\tmp
+      TMP: D:\tmp
+    steps:
+      - name: Temp on D and toolset check
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path D:\tmp | Out-Null
+          git config --global core.longpaths true
+
+      - uses: actions/checkout@v4
+        with:
+          path: src
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Restore library cache
+        id: libs
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            Libraries
+            ThirdParty
+          key: ayu-libs-v2-${{ hashFiles('src/Telegram/build/prepare/**', 'src/Telegram/build/qt_version.py') }}
+          restore-keys: |
+            ayu-libs-v2-
+
+      - name: Restore object cache
+        id: objs
+        uses: actions/cache/restore@v4
+        with:
+          path: src/out
+          key: weedgram-objs-v1-${{ github.sha }}
+
+      - name: Require object cache
+        shell: pwsh
+        run: |
+          if (-not (Test-Path src/out)) { throw "object cache missing" }
+          Get-ChildItem src/out -Recurse -File | ForEach-Object { $_.LastWriteTime = (Get-Date) }
+
+      - name: PDB workaround
+        shell: pwsh
+        run: python src/.github/scripts/pdb_workaround.py
+
+      - name: MSYS package names
+        shell: pwsh
+        run: python src/.github/scripts/msys_packages.py
+
+      - name: Install ATL and MFC
+        shell: pwsh
+        run: |
+          $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
+          $vs = (& "$installer\vswhere.exe" -latest -products * -property installationPath | Select-Object -First 1)
+          if (-not $vs) { throw "Visual Studio install path not found" }
+          $vs = $vs.Trim()
+          $proc = Start-Process -FilePath "$installer\setup.exe" -Wait -PassThru -ArgumentList @(
+            "modify",
+            "--installPath", "`"$vs`"",
+            "--add", "Microsoft.VisualStudio.Component.VC.14.44.17.14.ATL",
+            "--add", "Microsoft.VisualStudio.Component.VC.14.44.17.14.MFC",
+            "--quiet", "--norestart", "--noUpdateInstaller"
+          )
+          if ($proc.ExitCode -ne 0 -and $proc.ExitCode -ne 3010) {
+            throw "VS installer exit $($proc.ExitCode)"
+          }
+
+      - name: Prepare libraries
+        shell: cmd
+        working-directory: src
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\18\Enterprise\VC\Auxiliary\Build\vcvars64.bat" -vcvars_ver=14.44
+          if errorlevel 1 exit /b 1
+          call Telegram\build\prepare\win.bat silent
+          if errorlevel 1 exit /b 1
 
       - name: Configure
         shell: cmd
