@@ -41,9 +41,9 @@ jobs:
           path: |
             Libraries
             ThirdParty
-          key: ayu-libs-${{ hashFiles('src/Telegram/build/prepare/**', 'src/Telegram/build/qt_version.py') }}
+          key: ayu-libs-v2-${{ hashFiles('src/Telegram/build/prepare/**', 'src/Telegram/build/qt_version.py') }}
           restore-keys: |
-            ayu-libs-
+            ayu-libs-v2-
 
       - name: PDB workaround
         shell: pwsh
@@ -118,7 +118,8 @@ jobs:
         run: |
           call "C:\Program Files\Microsoft Visual Studio\18\Enterprise\VC\Auxiliary\Build\vcvars64.bat" -vcvars_ver=14.44
           if errorlevel 1 exit /b 1
-          cmake --build out --config Release --target Telegram --parallel 1 -- /m:1 /p:UseMultiToolTask=false /p:MultiProcessorCompilation=true /p:CL_MPCount=2
+          set MSBUILDDISABLENODEREUSE=1
+          cmake --build out --config Release --target Telegram --parallel 1 -- /m:1 /p:UseMultiToolTask=false /p:MultiProcessorCompilation=true /p:CL_MPCount=1 /p:BuildInParallel=false
           if errorlevel 1 exit /b 1
           dir out\Release\WeedGram.exe
 

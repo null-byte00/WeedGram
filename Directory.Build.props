@@ -1,0 +1,7 @@
+<Project>
+  <PropertyGroup>
+    <UseMultiToolTask>false</UseMultiToolTask>
+    <MultiProcessorCompilation>true</MultiProcessorCompilation>
+    <CL_MPCount>1</CL_MPCount>
+  </PropertyGroup>
+</Project>
